@@ -64,6 +64,26 @@ axDocumentsDirectory(void)
   return g_documents;
 }
 
+char const *
+axGetPreferredLanguages(void)
+{
+  /* A double-NUL-terminated list of tags such as "de-DE\0en-US\0\0". */
+  static char tags[512];
+  WCHAR wide[256];
+  ULONG count = 0, length = 256;
+  tags[0] = 0;
+  if (!GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &count, wide, &length)) return tags;
+  size_t used = 0;
+  for (WCHAR const *tag = wide; *tag && used + 1 < sizeof tags; tag += wcslen(tag) + 1) {
+    if (used) tags[used++] = ',';
+    int n = WideCharToMultiByte(CP_UTF8, 0, tag, -1, tags + used, (int)(sizeof tags - used), NULL, NULL);
+    if (n <= 0) break;
+    used += (size_t)n - 1;
+  }
+  tags[used] = 0;
+  return tags;
+}
+
 bool_t
 axIsDarkTheme(void)
 {

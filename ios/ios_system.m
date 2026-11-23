@@ -22,6 +22,12 @@ char const *axSettingsDirectory(void) {
   }
   return path;
 }
+char const *axGetPreferredLanguages(void) {
+  static char tags[512];
+  NSString *joined = [NSLocale.preferredLanguages componentsJoinedByString:@","];
+  snprintf(tags, sizeof tags, "%s", joined.UTF8String ? joined.UTF8String : "");
+  return tags;
+}
 bool_t axIsDarkTheme(void) { return ios_view.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark; }
 void axSetCursor(int cursor) { (void)cursor; /* UIKit owns pointer appearance. */ }
 bool_t axJoystickInit(void) { return FALSE; }

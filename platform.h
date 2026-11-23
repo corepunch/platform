@@ -713,6 +713,21 @@ AX_API bool_t
 axIsDarkTheme(void);
 
 /**
+ * @brief Return the user's preferred interface languages, most preferred first.
+ *
+ * BCP 47 tags separated by commas, for example `"pt-BR,en-US"`.  Apple
+ * platforms read `NSLocale preferredLanguages` (which honours the per-app
+ * language chosen in iOS Settings), the web reads `navigator.languages`,
+ * Windows `GetUserPreferredUILanguages`, and other Unix systems the POSIX
+ * `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG` variables (`de_DE.UTF-8`
+ * becomes `de-DE`; `C` and `POSIX` are ignored).
+ *
+ * @return A UTF-8 string, empty when unknown.  Valid until the next call.
+ */
+AX_API char const *
+axGetPreferredLanguages(void);
+
+/**
  * @brief Return a short string identifying the current platform.
  *
  * @return One of `"macos"`, `"linux (wayland)"`, `"linux (x11)"`, `"qnx"`, or `"webgl"`.

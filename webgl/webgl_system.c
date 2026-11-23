@@ -89,6 +89,20 @@ axSleep(longTime_t msec)
    * Enable ASYNCIFY in emcc flags and call emscripten_sleep(msec) if needed. */
 }
 
+EM_JS(int, webgl_languages, (char *out, int size), {
+  var list = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ""];
+  stringToUTF8(list.join(","), out, size);
+  return 0;
+});
+
+char const *
+axGetPreferredLanguages(void)
+{
+  static char tags[512];
+  webgl_languages(tags, (int)sizeof tags);
+  return tags;
+}
+
 bool_t
 axIsDarkTheme(void)
 {

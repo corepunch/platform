@@ -99,6 +99,13 @@ char const *axGetPlatform(void) {
     return "macos";
 }
 
+char const *axGetPreferredLanguages(void) {
+  static char tags[512];
+  NSString *joined = [NSLocale.preferredLanguages componentsJoinedByString:@","];
+  snprintf(tags, sizeof tags, "%s", joined.UTF8String ? joined.UTF8String : "");
+  return tags;
+}
+
 bool_t axIsDarkTheme(void) {
   NSAppearance *appearance = [NSApp effectiveAppearance];
   NSAppearanceName bestMatch = [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameDarkAqua, NSAppearanceNameAqua]];

@@ -9,6 +9,53 @@
 
 #include "../platform.h"
 
+#ifndef __APPLE__
+#include <stdlib.h>
+#include <string.h>
+
+/* POSIX locale names ("pt_BR.UTF-8@euro") become BCP 47 tags ("pt-BR"). */
+static size_t
+unix_language_tag(char const *name, size_t length, char *out, size_t size)
+{
+  size_t n = 0;
+  for (size_t i = 0; i < length && name[i] != '.' && name[i] != '@' && n + 1 < size; i++)
+    out[n++] = name[i] == '_' ? '-' : name[i];
+  out[n] = 0;
+  return (!strcmp(out, "C") || !strcmp(out, "POSIX")) ? 0 : n;
+}
+
+char const *
+axGetPreferredLanguages(void)
+{
+  /* LANGUAGE is a colon-separated priority list; it applies only when a
+   * locale is set, as in GNU gettext. Otherwise the first locale variable. */
+  static char tags[512];
+  char const *locale = NULL;
+  char const *names[] = {"LC_ALL", "LC_MESSAGES", "LANG"};
+  for (size_t i = 0; i < sizeof names / sizeof *names && !locale; i++) {
+    char const *value = getenv(names[i]);
+    if (value && *value) locale = value;
+  }
+  char const *list = getenv("LANGUAGE");
+  if (!list || !*list || !locale || !strcmp(locale, "C") || !strcmp(locale, "POSIX")) list = locale;
+  size_t used = 0;
+  tags[0] = 0;
+  for (char const *p = list; p && *p;) {
+    size_t length = strcspn(p, ":");
+    char tag[64];
+    size_t n = unix_language_tag(p, length, tag, sizeof tag);
+    if (n && used + n + 2 < sizeof tags) {
+      if (used) tags[used++] = ',';
+      memcpy(tags + used, tag, n + 1);
+      used += n;
+    }
+    p += length;
+    if (*p) p++;
+  }
+  return tags;
+}
+#endif
+
 longTime_t
 axGetMilliseconds(void)
 {
