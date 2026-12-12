@@ -27,7 +27,7 @@
 @property(nonatomic) CGPoint gesture_center;
 @property(nonatomic) CGPoint gesture_vector;
 - (void)cancel_touch;
-- (void)end_gesture:(BOOL)cancelled;
+- (void)end_gesture:(BOOL)cancelled time:(NSTimeInterval)time;
 @end
 extern UIWindow *ios_window;
 extern AXView *ios_view;

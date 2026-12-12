@@ -156,7 +156,7 @@ static bool_t ios_key(UIPress *press, uint32_t event, bool_t text_input) {
       self.gesture_vector = CGPointMake(b.x - a.x, b.y - a.y);
       IOS_TRACE("gesture begin x=%.1f y=%.1f", self.gesture_center.x, self.gesture_center.y);
       ios_post_gesture((ax_gesture_t){AX_GESTURE_BEGIN, self.gesture_center.x, self.gesture_center.y,
-                                    self.gesture_center.x, self.gesture_center.y, 1, 0});
+                                    self.gesture_center.x, self.gesture_center.y, 1, 0, (uint32_t)(uint64_t)(event.timestamp * 1000)});
       AXIOS_RELEASE(fingers);
       return;
     }
@@ -190,7 +190,7 @@ static bool_t ios_key(UIPress *press, uint32_t event, bool_t text_input) {
     float angle = previous > 1 && length > 1 ? atan2f(old.x * vector.y - old.y * vector.x,
                                                                   old.x * vector.x + old.y * vector.y) : 0;
     ios_post_gesture((ax_gesture_t){AX_GESTURE_UPDATE, center.x, center.y,
-                                  self.gesture_center.x, self.gesture_center.y, scale, angle});
+                                  self.gesture_center.x, self.gesture_center.y, scale, angle, (uint32_t)(uint64_t)(event.timestamp * 1000)});
     self.gesture_center = center; self.gesture_vector = vector;
     return;
   }
@@ -223,7 +223,7 @@ static bool_t ios_key(UIPress *press, uint32_t event, bool_t text_input) {
     ios_touch(touch, kEventLeftButtonDragged);
 }
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-  if ([touches containsObject:self.gesture_first] || [touches containsObject:self.gesture_second]) [self end_gesture:NO];
+  if ([touches containsObject:self.gesture_first] || [touches containsObject:self.gesture_second]) [self end_gesture:NO time:event.timestamp];
   if ([touches containsObject:self.active_touch]) {
     if (ios_external_host && self.active_touch.type == UITouchTypeDirect)
       ios_scroll(self.active_touch, self.touch_origin, AX_POINTER_SCROLL_END, 0, 0);
@@ -236,7 +236,7 @@ static bool_t ios_key(UIPress *press, uint32_t event, bool_t text_input) {
   }
 }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-  if ([touches containsObject:self.gesture_first] || [touches containsObject:self.gesture_second]) [self end_gesture:YES];
+  if ([touches containsObject:self.gesture_first] || [touches containsObject:self.gesture_second]) [self end_gesture:YES time:event.timestamp];
   if ([touches containsObject:self.active_touch]) [self cancel_touch];
 }
 - (void)cancel_touch {
@@ -249,17 +249,17 @@ static bool_t ios_key(UIPress *press, uint32_t event, bool_t text_input) {
   }
   self.active_touch = nil;
 }
-- (void)end_gesture:(BOOL)cancelled {
+- (void)end_gesture:(BOOL)cancelled time:(NSTimeInterval)time {
   if (!self.gesture_first) return;
   IOS_TRACE("gesture end cancelled=%d", cancelled);
   ios_post_gesture((ax_gesture_t){cancelled ? AX_GESTURE_CANCEL : AX_GESTURE_END,
-    self.gesture_center.x, self.gesture_center.y, self.gesture_center.x, self.gesture_center.y, 1, 0});
+    self.gesture_center.x, self.gesture_center.y, self.gesture_center.x, self.gesture_center.y, 1, 0, (uint32_t)(uint64_t)(time * 1000)});
   self.gesture_first = nil; self.gesture_second = nil;
 }
 - (void)layoutSubviews { [super layoutSubviews]; if (ios_has_surface()) ios_resize_surface(); }
 - (void)safeAreaInsetsDidChange {
   [super safeAreaInsetsDidChange];
-  if (ios_external_host)
+  if (ios_external_host || ios_has_surface())
     axPostMessageW(NULL, kEventWindowResized, axGetSize(NULL), NULL);
 }
 - (void)hover:(UIHoverGestureRecognizer *)gesture {
@@ -399,7 +399,7 @@ static bool_t ios_key(UIPress *press, uint32_t event, bool_t text_input) {
   (void)notification;
   if (!ios_external_host) return;
   [ios_view cancel_touch];
-  [ios_view end_gesture:YES];
+  [ios_view end_gesture:YES time:0];
   axPostMessageW(NULL, kEventKillFocus, 0, NULL);
 }
 - (void)application_active:(NSNotification *)notification {
@@ -465,7 +465,7 @@ static void ios_queue_open_files(NSSet<UIOpenURLContext *> *contexts) {
 - (void)sceneWillResignActive:(UIScene *)scene {
   IOS_TRACE("scene inactive");
   [ios_view cancel_touch];
-  [ios_view end_gesture:YES];
+  [ios_view end_gesture:YES time:0];
   axPostMessageW(NULL, kEventKillFocus, 0, NULL);
   ios_display_link.paused = YES;
 #if !AX_METAL
@@ -643,7 +643,7 @@ void axInit(void) {
 void axShutdown(void) {
   [ios_display_link invalidate]; ios_display_link = nil;
   [ios_view cancel_touch];
-  [ios_view end_gesture:YES];
+  [ios_view end_gesture:YES time:0];
   axIOSShutdownEvents();
 #if AX_METAL
   ios_metal = FALSE;

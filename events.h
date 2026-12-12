@@ -43,6 +43,7 @@ typedef struct {
   uint32_t phase;
   float x, y, previous_x, previous_y;
   float scale, rotation; // Incremental scale factor and clockwise radians.
+  uint32_t time; // Direct-touch sample time in milliseconds. Zero for mouse and programmatic pans.
 } ax_gesture_t;
 
 enum {
