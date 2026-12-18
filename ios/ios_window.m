@@ -1,6 +1,9 @@
 #include "ios_local.h"
 #include <unistd.h>
 #include <math.h>
+#if TARGET_OS_TV
+#import <objc/runtime.h>
+#endif
 
 @interface AXView ()
 @property(nonatomic) CGPoint touch_origin;
@@ -27,6 +30,77 @@ static void (*ios_frame)(void), (*ios_stop)(void);
 static int ios_argc;
 static char **ios_argv;
 static bool_t ios_started, ios_in_frame, ios_external_host;
+#if TARGET_OS_TV
+static bool_t tv_back_enabled = TRUE;
+static char tv_press_key, tv_repeat_timer;
+static NSMutableSet<UIPress *> *tv_active_presses;
+void axTVSetBackEnabled(bool_t enabled) { tv_back_enabled = enabled; }
+static void tv_send_click(uint32_t key) {
+  axPostMessageW(NULL, kEventKeyDown, key, NULL);
+  axPostMessageW(NULL, kEventKeyUp, key, NULL);
+}
+static void tv_stop_repeat(UIPress *press) {
+  [objc_getAssociatedObject(press, &tv_repeat_timer) invalidate];
+  objc_setAssociatedObject(press, &tv_repeat_timer, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static void tv_start_repeat(UIPress *press, uint32_t key) {
+  NSTimer *timer = [NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *timer) {
+    if (![tv_active_presses containsObject:press]) { [timer invalidate]; return; }
+    axPostMessageW(NULL, kEventKeyDown, key, NULL);
+  }];
+  timer.fireDate = [NSDate dateWithTimeIntervalSinceNow:0.4];
+  objc_setAssociatedObject(press, &tv_repeat_timer, timer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+}
+static bool_t tv_press(UIPress *press, UIPressPhase phase) {
+  NSNumber *owned = objc_getAssociatedObject(press, &tv_press_key);
+  if (phase == UIPressPhaseBegan && !owned) {
+    uint32_t key;
+    switch (press.type) {
+      case UIPressTypeUpArrow:    key = AX_KEY_UPARROW; break;
+      case UIPressTypeDownArrow:  key = AX_KEY_DOWNARROW; break;
+      case UIPressTypeLeftArrow:  key = AX_KEY_LEFTARROW; break;
+      case UIPressTypeRightArrow: key = AX_KEY_RIGHTARROW; break;
+      case UIPressTypeSelect:     key = AX_KEY_ENTER; break;
+      case UIPressTypeMenu:       key = tv_back_enabled ? 0 : AX_KEY_ESCAPE; break;
+      case UIPressTypePlayPause:  key = AX_KEY_SPACE; break;
+      default: return FALSE;
+    }
+    owned = @(key);
+    objc_setAssociatedObject(press, &tv_press_key, owned, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (key) {
+      if (!tv_active_presses) tv_active_presses = [NSMutableSet new];
+      [tv_active_presses addObject:press];
+      if (press.type == UIPressTypeUpArrow || press.type == UIPressTypeDownArrow ||
+          press.type == UIPressTypeLeftArrow || press.type == UIPressTypeRightArrow) {
+        axPostMessageW(NULL, kEventKeyDown, key, NULL);
+        tv_start_repeat(press, key);
+      }
+    }
+    return key != 0;
+  }
+  if (!owned || !owned.unsignedIntValue) return FALSE;
+  if (phase == UIPressPhaseBegan || ![tv_active_presses containsObject:press]) return TRUE;
+  if (objc_getAssociatedObject(press, &tv_repeat_timer)) {
+    tv_stop_repeat(press);
+    axPostMessageW(NULL, kEventKeyUp, owned.unsignedIntValue, NULL);
+  } else if (phase == UIPressPhaseEnded) {
+    tv_send_click(owned.unsignedIntValue);
+  }
+  [tv_active_presses removeObject:press];
+  return TRUE;
+}
+static void tv_cancel_presses(void) {
+  for (UIPress *press in tv_active_presses) {
+    if (!objc_getAssociatedObject(press, &tv_repeat_timer)) continue;
+    NSNumber *key = objc_getAssociatedObject(press, &tv_press_key);
+    tv_stop_repeat(press);
+    axPostMessageW(NULL, kEventKeyUp, key.unsignedIntValue, NULL);
+  }
+  [tv_active_presses removeAllObjects];
+}
+
+#endif
 
 static ax_pointer_t ios_pointer(UITouch *touch) {
   ax_pointer_t p = {0};
@@ -102,6 +176,9 @@ static bool_t ios_key(UIPress *press, uint32_t event, bool_t text_input) {
 + (Class)layerClass { return [CAEAGLLayer class]; }
 #endif
 - (BOOL)canBecomeFirstResponder { return YES; }
+#if TARGET_OS_TV
+- (BOOL)canBecomeFocused { return YES; }
+#endif
 - (BOOL)hasText { return YES; }
 - (UITextAutocorrectionType)autocorrectionType { return UITextAutocorrectionTypeNo; }
 - (UITextSpellCheckingType)spellCheckingType { return UITextSpellCheckingTypeNo; }
@@ -109,11 +186,25 @@ static bool_t ios_key(UIPress *press, uint32_t event, bool_t text_input) {
 - (UITextSmartQuotesType)smartQuotesType { return UITextSmartQuotesTypeNo; }
 - (UITextSmartDashesType)smartDashesType { return UITextSmartDashesTypeNo; }
 - (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
-  for (UIPress *press in presses) if (!ios_key(press, kEventKeyDown, TRUE)) [super pressesBegan:[NSSet setWithObject:press] withEvent:event];
+  for (UIPress *press in presses) if (
+#if TARGET_OS_TV
+    !tv_press(press, UIPressPhaseBegan) &&
+#endif
+    !ios_key(press, kEventKeyDown, TRUE)) [super pressesBegan:[NSSet setWithObject:press] withEvent:event];
 }
 - (void)pressesEnded:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
-  for (UIPress *press in presses) if (!ios_key(press, kEventKeyUp, TRUE)) [super pressesEnded:[NSSet setWithObject:press] withEvent:event];
+  for (UIPress *press in presses) if (
+#if TARGET_OS_TV
+    !tv_press(press, UIPressPhaseEnded) &&
+#endif
+    !ios_key(press, kEventKeyUp, TRUE)) [super pressesEnded:[NSSet setWithObject:press] withEvent:event];
 }
+#if TARGET_OS_TV
+- (void)pressesCancelled:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+  for (UIPress *press in presses)
+    if (!tv_press(press, UIPressPhaseCancelled)) [super pressesCancelled:[NSSet setWithObject:press] withEvent:event];
+}
+#endif
 - (void)insertText:(NSString *)text {
   IOS_TRACE("text input length=%lu", (unsigned long)text.length);
   const char *utf8 = text.UTF8String;
@@ -141,6 +232,7 @@ static bool_t ios_key(UIPress *press, uint32_t event, bool_t text_input) {
   axPostMessageW(NULL, kEventKeyDown, AX_KEY_BACKSPACE, NULL);
   axPostMessageW(NULL, kEventKeyUp, AX_KEY_BACKSPACE, NULL);
 }
+#if !TARGET_OS_TV
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
   if (self.gesture_first) return;
   if (self.active_touch.type != UITouchTypePencil) {
@@ -239,6 +331,7 @@ static bool_t ios_key(UIPress *press, uint32_t event, bool_t text_input) {
   if ([touches containsObject:self.gesture_first] || [touches containsObject:self.gesture_second]) [self end_gesture:YES time:event.timestamp];
   if ([touches containsObject:self.active_touch]) [self cancel_touch];
 }
+#endif
 - (void)cancel_touch {
   if (self.active_touch) {
     if (ios_external_host && self.active_touch.type == UITouchTypeDirect)
@@ -262,6 +355,7 @@ static bool_t ios_key(UIPress *press, uint32_t event, bool_t text_input) {
   if (ios_external_host || ios_has_surface())
     axPostMessageW(NULL, kEventWindowResized, axGetSize(NULL), NULL);
 }
+#if !TARGET_OS_TV
 - (void)hover:(UIHoverGestureRecognizer *)gesture {
   CGPoint p = [gesture locationInView:self];
   axPostMessageW(NULL, kEventMouseMoved, MAKEDWORD((int)p.x, (int)p.y), NULL);
@@ -274,6 +368,7 @@ static bool_t ios_key(UIPress *press, uint32_t event, bool_t text_input) {
     [gesture setTranslation:CGPointZero inView:self];
   }
 }
+#endif
 #if !__has_feature(objc_arc)
 - (void)dealloc {
   [_active_touch release];
@@ -286,24 +381,63 @@ static bool_t ios_key(UIPress *press, uint32_t event, bool_t text_input) {
 
 @interface AXController : UIViewController
 @property(nonatomic) CGRect keyboard_frame;
+#if !TARGET_OS_TV
 @property(nonatomic) UIStatusBarStyle status_bar_style;
+#endif
 @end
 @implementation AXController
 - (BOOL)canBecomeFirstResponder { return YES; }
 - (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
-  for (UIPress *press in presses) ios_key(press, kEventKeyDown, FALSE);
+  for (UIPress *press in presses) {
+#if TARGET_OS_TV
+    if (tv_press(press, UIPressPhaseBegan)) continue;
+    if (!ios_key(press, kEventKeyDown, FALSE)) [super pressesBegan:[NSSet setWithObject:press] withEvent:event];
+#else
+    ios_key(press, kEventKeyDown, FALSE);
+#endif
+  }
 }
 - (void)pressesEnded:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
-  for (UIPress *press in presses) ios_key(press, kEventKeyUp, FALSE);
+  for (UIPress *press in presses) {
+#if TARGET_OS_TV
+    if (tv_press(press, UIPressPhaseEnded)) continue;
+    if (!ios_key(press, kEventKeyUp, FALSE)) [super pressesEnded:[NSSet setWithObject:press] withEvent:event];
+#else
+    ios_key(press, kEventKeyUp, FALSE);
+#endif
+  }
 }
+#if TARGET_OS_TV
+- (void)pressesCancelled:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+  for (UIPress *press in presses)
+    if (!tv_press(press, UIPressPhaseCancelled)) [super pressesCancelled:[NSSet setWithObject:press] withEvent:event];
+}
+- (NSArray<id<UIFocusEnvironment>> *)preferredFocusEnvironments { return ios_view ? @[ios_view] : @[]; }
+#endif
+#if !TARGET_OS_TV
 - (BOOL)prefersStatusBarHidden { return !ios_external_host; }
 - (UIStatusBarStyle)preferredStatusBarStyle { return self.status_bar_style; }
 - (BOOL)prefersHomeIndicatorAutoHidden { return !ios_external_host; }
+#endif
+#if TARGET_OS_TV
+- (void)remoteSwipe:(UISwipeGestureRecognizer *)gesture {
+  uint32_t key = gesture.direction == UISwipeGestureRecognizerDirectionUp ? AX_KEY_UPARROW :
+                 gesture.direction == UISwipeGestureRecognizerDirectionDown ? AX_KEY_DOWNARROW :
+                 gesture.direction == UISwipeGestureRecognizerDirectionLeft ? AX_KEY_LEFTARROW : AX_KEY_RIGHTARROW;
+  tv_send_click(key);
+}
+#endif
 - (void)viewDidLoad {
   [super viewDidLoad];
+#if TARGET_OS_TV
+  self.view.backgroundColor = UIColor.blackColor;
+#else
   self.view.backgroundColor = UIColor.systemBackgroundColor;
+#endif
   ios_view = [[AXView alloc] initWithFrame:self.view.bounds];
+#if !TARGET_OS_TV
   ios_view.multipleTouchEnabled = YES;
+#endif
   [self.view addSubview:ios_view];
   if (!ios_external_host) {
     ios_view.translatesAutoresizingMaskIntoConstraints = NO;
@@ -315,6 +449,16 @@ static bool_t ios_key(UIPress *press, uint32_t event, bool_t text_input) {
       [ios_view.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]]];
   }
   ios_install_drop(ios_view);
+#if TARGET_OS_TV
+  for (NSNumber *direction in @[@(UISwipeGestureRecognizerDirectionUp), @(UISwipeGestureRecognizerDirectionDown),
+                                 @(UISwipeGestureRecognizerDirectionLeft), @(UISwipeGestureRecognizerDirectionRight)]) {
+    UISwipeGestureRecognizer *swipe = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(remoteSwipe:)];
+    swipe.direction = direction.unsignedIntegerValue;
+    [ios_view addGestureRecognizer:swipe];
+    AXIOS_RELEASE(swipe);
+  }
+#endif
+#if !TARGET_OS_TV
   UIHoverGestureRecognizer *hover = [[UIHoverGestureRecognizer alloc] initWithTarget:ios_view action:@selector(hover:)];
   [ios_view addGestureRecognizer:hover];
   AXIOS_RELEASE(hover);
@@ -326,6 +470,7 @@ static bool_t ios_key(UIPress *press, uint32_t event, bool_t text_input) {
   AXIOS_RELEASE(scroll);
   for (NSNotificationName name in @[UIKeyboardWillChangeFrameNotification, UIKeyboardWillHideNotification])
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboard:) name:name object:nil];
+#endif
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(application_inactive:)
                                            name:UIApplicationWillResignActiveNotification object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(application_active:)
@@ -354,6 +499,7 @@ static bool_t ios_key(UIPress *press, uint32_t event, bool_t text_input) {
     axPostMessageW(NULL, kEventWindowPaint, axGetSize(NULL), NULL);
   }
 }
+#if !TARGET_OS_TV
 // The app slides up by the part of the window the on-screen keyboard covers.
 // A view transform keeps the drawable size, and locationInView: still reports
 // touches in the view's own coordinates.
@@ -379,9 +525,14 @@ static bool_t ios_key(UIPress *press, uint32_t event, bool_t text_input) {
   [UIView animateWithDuration:duration delay:0 options:curve | UIViewAnimationOptionBeginFromCurrentState
                    animations:^{ ios_view.transform = CGAffineTransformMakeTranslation(0, -cover); } completion:nil];
 }
+#endif
 - (void)viewDidAppear:(BOOL)animated {
   [super viewDidAppear:animated];
   [self becomeFirstResponder];
+#if TARGET_OS_TV
+  [self setNeedsFocusUpdate];
+  [self updateFocusIfNeeded];
+#endif
   if (!ios_start || ios_started) return;
   [self.view layoutIfNeeded];
   ios_started = ios_start(ios_argc, ios_argv);
@@ -398,6 +549,9 @@ static bool_t ios_key(UIPress *press, uint32_t event, bool_t text_input) {
 - (void)application_inactive:(NSNotification *)notification {
   (void)notification;
   if (!ios_external_host) return;
+#if TARGET_OS_TV
+  tv_cancel_presses();
+#endif
   [ios_view cancel_touch];
   [ios_view end_gesture:YES time:0];
   axPostMessageW(NULL, kEventKillFocus, 0, NULL);
@@ -464,6 +618,9 @@ static void ios_queue_open_files(NSSet<UIOpenURLContext *> *contexts) {
 }
 - (void)sceneWillResignActive:(UIScene *)scene {
   IOS_TRACE("scene inactive");
+#if TARGET_OS_TV
+  tv_cancel_presses();
+#endif
   [ios_view cancel_touch];
   [ios_view end_gesture:YES time:0];
   axPostMessageW(NULL, kEventKillFocus, 0, NULL);
@@ -637,10 +794,15 @@ bool_t axCreateWindow(const char *title, uint32_t w, uint32_t h, uint32_t flags)
 #endif
 void axInit(void) {
   if (!ios_start) return;
-  NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+  NSString *documents = [NSString stringWithUTF8String:axIOSDocumentsDirectory()];
   if (chdir(documents.fileSystemRepresentation)) IOS_TRACE("could not select Documents working directory");
 }
 void axShutdown(void) {
+#if TARGET_OS_TV
+  tv_cancel_presses();
+  AXIOS_RELEASE(tv_active_presses);
+  tv_active_presses = nil;
+#endif
   [ios_display_link invalidate]; ios_display_link = nil;
   [ios_view cancel_touch];
   [ios_view end_gesture:YES time:0];
@@ -697,12 +859,14 @@ void axIOSSetBackgroundColor(float red, float green, float blue) {
   AXController *host = (AXController *)ios_window.rootViewController;
   UIColor *color = [UIColor colorWithRed:red green:green blue:blue alpha:1];
   if (![host.view.backgroundColor isEqual:color]) host.view.backgroundColor = color;
+#if !TARGET_OS_TV
   UIStatusBarStyle style = .2126 * red + .7152 * green + .0722 * blue > .5
                         ? UIStatusBarStyleDarkContent : UIStatusBarStyleLightContent;
   if (host.status_bar_style != style) {
     host.status_bar_style = style;
     [host setNeedsStatusBarAppearanceUpdate];
   }
+#endif
 }
 uint32_t axGetSize(struct AXsize *size) {
   if (size) { size->width = ios_width; size->height = ios_height; }

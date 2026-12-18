@@ -43,6 +43,7 @@ void ios_post_gesture(ax_gesture_t gesture);
 void ios_post_touch(uint32_t event, uint32_t wparam, void *lparam, ax_pointer_t pointer);
 UIWindow *axIOSGetWindow(void);
 void axIOSShowKeyboard(bool_t visible, UIKeyboardType keyboard, bool_t secure);
+void axSetTextInput(bool_t enabled);
 void axIOSShutdownEvents(void);
 bool_t ios_external_lifecycle(void);
 #endif

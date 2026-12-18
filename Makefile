@@ -5,7 +5,7 @@ HASH := \#
 ARCH ?= $(shell uname -m)
 
 # Platform detection
-ifneq (,$(filter iphoneos iphonesimulator,$(SDK)))
+ifneq (,$(filter iphoneos iphonesimulator appletvos appletvsimulator,$(SDK)))
 PLATFORM_OS := ios
 PLATFORM_UNAME_S := iOS
 else ifeq ($(SDK),android)
@@ -53,7 +53,11 @@ else ifeq ($(PLATFORM_OS),ios)
 	IOS_MIN ?= 16.0
 	CC = xcrun --sdk $(SDK) clang
 	SDK_PATH := $(shell xcrun --sdk $(SDK) --show-sdk-path)
-	MIN_FLAG = $(if $(filter iphoneos,$(SDK)),-miphoneos-version-min,-mios-simulator-version-min)=$(IOS_MIN)
+	MIN_iphoneos := -miphoneos-version-min
+	MIN_iphonesimulator := -mios-simulator-version-min
+	MIN_appletvos := -mtvos-version-min
+	MIN_appletvsimulator := -mtvos-simulator-version-min
+	MIN_FLAG = $(MIN_$(SDK))=$(IOS_MIN)
 	CFLAGS = -Wall -Wextra -I. -arch $(ARCH) -isysroot "$(SDK_PATH)" $(MIN_FLAG) -fobjc-arc -Wno-deprecated-declarations
 	LIB_EXT = a
 	FIND_SOURCES = ( find ios -name '*.m'; find unix -name '*.c'; find audio -name '*.c'; )
@@ -164,7 +168,7 @@ endif
 endif
 
 ifeq ($(PLATFORM_OS),ios)
-IOS_SOURCES := $(wildcard ios/*.m unix/*.c ios/*.h) platform.h events.h rc_server_impl.c
+IOS_SOURCES := $(wildcard ios/*.m unix/*.c audio/*.c audio/*.h ios/*.h) platform.h events.h rc_server_impl.c
 .PHONY: ios-settings
 ios-settings:
 	@mkdir -p "$(OUTDIR)"

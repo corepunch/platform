@@ -27,6 +27,9 @@
 #include <TargetConditionals.h>
 #if TARGET_OS_IOS
 #define AX_PLATFORM_IOS 1
+#elif TARGET_OS_TV
+#define AX_PLATFORM_IOS 1
+#define AX_PLATFORM_TVOS 1
 #endif
 #endif
 
@@ -35,7 +38,7 @@
 #endif
 
 /* Touch-first targets: finger-sized controls and a software keyboard. */
-#if defined(AX_PLATFORM_IOS) || defined(AX_PLATFORM_ANDROID)
+#if (defined(AX_PLATFORM_IOS) && !defined(AX_PLATFORM_TVOS)) || defined(AX_PLATFORM_ANDROID)
 #define AX_PLATFORM_TOUCH 1
 #endif
 
@@ -1114,7 +1117,7 @@ axSetSize(uint32_t width, uint32_t height, bool_t centered);
 AX_API uint32_t
 axGetSize(struct AXsize* size);
 
-#ifdef AX_PLATFORM_IOS
+#if defined(AX_PLATFORM_IOS) || defined(AX_PLATFORM_TVOS)
 /** Files-visible directory owned by the iOS application. */
 AX_API const char *axIOSDocumentsDirectory(void);
 /** Native safe-area insets in view points; the drawable itself fills the window. */
@@ -1124,6 +1127,11 @@ AX_API void axIOSGetSafeArea(float *left, float *top, float *right, float *botto
 AX_API float axIOSGetKeyboardInset(void);
 /** Match system chrome contrast and the window backdrop to the screen canvas. */
 AX_API void axIOSSetBackgroundColor(float red, float green, float blue);
+#endif
+
+#ifdef AX_PLATFORM_TVOS
+/** Allow the system to handle Back when the app is at its root. */
+AX_API void axTVSetBackEnabled(bool_t enabled);
 #endif
 
 #if defined(__APPLE__) && defined(AX_METAL)

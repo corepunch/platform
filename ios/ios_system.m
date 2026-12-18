@@ -2,7 +2,13 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <PhotosUI/PhotosUI.h>
 
-char const *axGetPlatform(void) { return "ios"; }
+char const *axGetPlatform(void) {
+#if TARGET_OS_TV
+  return "tvos";
+#else
+  return "ios";
+#endif
+}
 char const *axShareDirectory(void) {
   if (!ios_external_lifecycle()) return NSBundle.mainBundle.resourcePath.fileSystemRepresentation;
   static char path[4096];
@@ -13,7 +19,13 @@ char const *axLibDirectory(void) { return axShareDirectory(); }
 char const *axSettingsDirectory(void) {
   static char path[4096];
   if (!path[0]) {
-    NSURL *url = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *url = [NSFileManager.defaultManager URLsForDirectory:
+#if TARGET_OS_TV
+      NSCachesDirectory
+#else
+      NSApplicationSupportDirectory
+#endif
+      inDomains:NSUserDomainMask].firstObject;
     if (ios_external_lifecycle()) url = [url URLByAppendingPathComponent:@"Orca" isDirectory:YES];
     NSError *error = nil;
     if (![NSFileManager.defaultManager createDirectoryAtURL:url withIntermediateDirectories:YES attributes:nil error:&error]) {
@@ -31,7 +43,13 @@ bool_t axJoystickAvailable(void) { return FALSE; }
 char const *axJoystickGetName(void) { return NULL; }
 
 static NSURL *ios_documents_url(void) {
-  NSURL *url = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+  NSURL *url = [NSFileManager.defaultManager URLsForDirectory:
+#if TARGET_OS_TV
+    NSCachesDirectory
+#else
+    NSDocumentDirectory
+#endif
+    inDomains:NSUserDomainMask].firstObject;
   NSError *error = nil;
   if (!url || ![NSFileManager.defaultManager createDirectoryAtURL:url withIntermediateDirectories:YES attributes:nil error:&error]) {
     IOS_TRACE("Documents unavailable: %s", error.localizedDescription.UTF8String); return nil;
@@ -48,6 +66,7 @@ const char *axIOSDocumentsDirectory(void) {
   return path;
 }
 
+#if !TARGET_OS_TV
 // "name", then "name 2", "name 3", ... starting at the given attempt.
 static NSURL *ios_unique_document(NSURL *documents, NSString *name, int attempt) {
   NSURL *destination = nil;
@@ -295,6 +314,14 @@ bool_t axGetSaveFileName(AXopenfilename const *ofn) {
   IOS_TRACE("save selected path=%s", ofn->lpstrFile);
   return TRUE;
 }
+
+#else
+void ios_install_drop(UIView *view) { (void)view; }
+bool_t axGetOpenFileName(AXopenfilename const *ofn) { (void)ofn; IOS_TRACE("file picker unavailable on tvOS"); return FALSE; }
+bool_t axGetOpenImageName(AXopenfilename const *ofn) { (void)ofn; IOS_TRACE("image picker unavailable on tvOS"); return FALSE; }
+bool_t axGetFolderName(AXopenfilename const *ofn) { (void)ofn; IOS_TRACE("folder picker unavailable on tvOS"); return FALSE; }
+bool_t axGetSaveFileName(AXopenfilename const *ofn) { (void)ofn; IOS_TRACE("save picker unavailable on tvOS"); return FALSE; }
+#endif
 
 void axSetTextInput(bool_t enabled) {
   IOS_TRACE("text input enabled=%u", enabled);

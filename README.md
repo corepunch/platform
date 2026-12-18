@@ -360,7 +360,7 @@ Simple Makefile that auto-detects your platform and builds the appropriate dynam
 - Build order: **Wayland** (preferred) → **X11** (fallback) → **unix-only** (networking only)
 
 **macOS:**
-- Clang compiler (included with Xcode Command Line Tools)
+- Clang compiler (included with Apple’s command-line tools)
 - AppKit framework (included with macOS)
 
 ### Build Commands
