@@ -1,4 +1,5 @@
 #include "wayland_local.h"
+#include "../platform.h"
 #include <EGL/eglext.h>
 
 #define WIDTH 640
