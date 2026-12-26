@@ -1,0 +1,29 @@
+name: macOS OpenGL window
+
+on:
+  push:
+    paths:
+      - macos/macos_window.m
+      - tests/test_macos_gl_window.m
+      - .github/workflows/macos-gl-window.yml
+  pull_request:
+    paths:
+      - macos/macos_window.m
+      - tests/test_macos_gl_window.m
+      - .github/workflows/macos-gl-window.yml
+
+permissions:
+  contents: read
+
+jobs:
+  glsl150:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile GLSL 150 through the platform window
+        run: |
+          make
+          clang -I. -DGL_SILENCE_DEPRECATION tests/test_macos_gl_window.m \
+            -L. -lplatform -rpath "$PWD" -framework AppKit -framework OpenGL \
+            -o "$RUNNER_TEMP/test_macos_gl_window"
+          "$RUNNER_TEMP/test_macos_gl_window"

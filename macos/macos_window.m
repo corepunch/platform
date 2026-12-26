@@ -45,29 +45,6 @@ AX_API uint32_t _IOSurface = -1;
 // @"NSWindowWillStartDraggingNotification"; static NSString* const
 // NSWindowDidEndDraggingNotification = @"NSWindowDidEndDraggingNotification";
 
-/* Pixel-format attributes – rebuilt from flags each time axCreateWindow is
- * called.  Shared with axCreateSurface.
- *
- * Keep a safe default initializer so callers that create an off-screen surface
- * before creating a window still pass a valid, terminated attribute list to
- * CGLChoosePixelFormat.  These defaults match BuildPixelFormatAttributes(0). */
-static NSOpenGLPixelFormatAttribute attributes[16] = {
-  NSOpenGLPFAOpenGLProfile,
-  NSOpenGLProfileVersion3_2Core,
-  NSOpenGLPFADepthSize,
-  24,
-  NSOpenGLPFAStencilSize,
-  8,
-  NSOpenGLPFAColorSize,
-  24,
-  NSOpenGLPFAAlphaSize,
-  8,
-  NSOpenGLPFADoubleBuffer,
-  NSOpenGLPFAAccelerated,
-  NSOpenGLPFANoRecovery,
-  0
-};
-
 static CGLPixelFormatAttribute surface_attributes[16] = {
   NSOpenGLPFAOpenGLProfile,
   NSOpenGLProfileVersion3_2Core,
@@ -82,31 +59,6 @@ static CGLPixelFormatAttribute surface_attributes[16] = {
   NSOpenGLPFAAllowOfflineRenderers,
   0
 };
-
-static void
-BuildPixelFormatAttributes(uint32_t flags)
-{
-  int i = 0;
-  attributes[i++] = NSOpenGLPFAOpenGLProfile;
-  attributes[i++] = NSOpenGLProfileVersion3_2Core;
-  attributes[i++] = NSOpenGLPFADepthSize;
-  attributes[i++] = 24;
-  attributes[i++] = NSOpenGLPFAStencilSize;
-  attributes[i++] = 8;
-  attributes[i++] = NSOpenGLPFAColorSize;
-  attributes[i++] = 24;
-  attributes[i++] = NSOpenGLPFAAlphaSize;
-  attributes[i++] = 8;
-  
-  if (flags & AX_WINDOW_DOUBLEBUFFER) {
-    attributes[i++] = NSOpenGLPFADoubleBuffer;
-  }
-  
-  attributes[i++] = NSOpenGLPFAAllowOfflineRenderers;
-  attributes[i++] = NSOpenGLPFAAccelerated;
-  attributes[i++] = NSOpenGLPFANoRecovery;
-  attributes[i] = 0;
-}
 
 static void
 BuildSurfacePixelFormatAttributes(void)
@@ -240,9 +192,25 @@ static NSWindow *MakeWindow(NSRect windowRect, uint32_t flags) {
                                          defer:NO];
 }
 
-static NSOpenGLPixelFormat *MakeOpenGLPixelFormat(void) {
-  NSOpenGLPixelFormat *pf = [[NSOpenGLPixelFormat alloc] initWithAttributes:attributes];
-  if (pf) return pf;
+#if !AX_METAL
+static NSOpenGLContext *
+MakeOpenGLContext(uint32_t flags, NSOpenGLPixelFormat **pixelFormat)
+{
+  NSOpenGLPixelFormatAttribute core[] = {
+    NSOpenGLPFAOpenGLProfile, NSOpenGLProfileVersion3_2Core,
+    NSOpenGLPFADepthSize, 24,
+    NSOpenGLPFAStencilSize, 8,
+    NSOpenGLPFAColorSize, 24,
+    NSOpenGLPFAAlphaSize, 8,
+    0, 0, 0, 0, 0
+  };
+  size_t rendererIndex = sizeof(core) / sizeof(*core) - 5;
+  if (flags & AX_WINDOW_DOUBLEBUFFER) {
+    core[rendererIndex++] = NSOpenGLPFADoubleBuffer;
+  }
+  core[rendererIndex++] = NSOpenGLPFAAllowOfflineRenderers;
+  core[rendererIndex] = NSOpenGLPFAAccelerated;
+  core[rendererIndex + 1] = NSOpenGLPFANoRecovery;
 
   NSOpenGLPixelFormatAttribute legacy[] = {
     NSOpenGLPFAColorSize, 24,
@@ -252,60 +220,46 @@ static NSOpenGLPixelFormat *MakeOpenGLPixelFormat(void) {
     NSOpenGLPFANoRecovery,
     0
   };
-  return [[NSOpenGLPixelFormat alloc] initWithAttributes:legacy];
+
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    if (attempt == 1) {
+      // Keep the core profile and framebuffer requirements on software renderers.
+      core[rendererIndex] = 0;
+    }
+    NSOpenGLPixelFormat *format = [[NSOpenGLPixelFormat alloc]
+        initWithAttributes:attempt == 2 ? legacy : core];
+    if (!format) continue;
+
+    NSOpenGLContext *context = [[NSOpenGLContext alloc]
+        initWithFormat:format shareContext:nil];
+    if (context) {
+      *pixelFormat = format;
+      return context;
+    }
+    [format release];
+  }
+
+  NSLog(@"Failed to create a window OpenGL context");
+  return nil;
 }
 
-static NSOpenGLContext *MakeOpenGLContext(void) {
-  NSOpenGLPixelFormat *pixelFormat = MakeOpenGLPixelFormat();
-  if (!pixelFormat) {
-    printf("Failed to create NSOpenGLPixelFormat\n");
-    fflush(stdout);
-    return nil;
-  }
-  NSOpenGLContext *context = [[NSOpenGLContext alloc] initWithFormat:pixelFormat shareContext:nil];
-  if (!context) {
-    printf("Failed to create NSOpenGLContext\n");
-    fflush(stdout);
-  }
-  [pixelFormat release];
-  return context;
-}
-
-static void ConfigureOpenGLView(NSOpenGLView *openglView, uint32_t flags) {
-  GLint            interval = 0;
+static void ConfigureOpenGLView(NSOpenGLView *openglView,
+                                NSOpenGLContext *context, uint32_t flags) {
+  GLint interval = 0;
   [openglView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
   [openglView setWantsBestResolutionOpenGLSurface:
     (flags & AX_WINDOW_HIGHDPI) ? YES : NO];
-
-  NSOpenGLContext *context = MakeOpenGLContext();
   [openglView setOpenGLContext:context];
-  wstate.windowCtx = [context retain];
+  wstate.windowCtx = context;
   [context update];
   [context makeCurrentContext];
   [context setValues:&interval forParameter:NSOpenGLContextParameterSwapInterval];
 }
+#endif
 
 bool_t
 axCreateWindow(char const *title, uint32_t width, uint32_t height, uint32_t flags)
 {
-  /*
-  NSOpenGLPixelFormatAttribute attrs[] = {
-    NSOpenGLPFAAccelerated,
-    NSOpenGLPFAOpenGLProfile, NSOpenGLProfileVersion3_2Core,
-    0
-  };
-  
-  NSOpenGLPixelFormat *pf =
-  [[NSOpenGLPixelFormat alloc] initWithAttributes:attrs];
-  
-  NSOpenGLContext *ctx =
-  [[NSOpenGLContext alloc] initWithFormat:pf shareContext:nil];
-  
-  // No window/view needed
-  [ctx makeCurrentContext];
-  
-  return TRUE;
-  */
   if (wstate.Window) {
 //    [g_window setContentSize:NSMakeSize(width, height)];
 //    [g_window setFrameOrigin:CenterOnScreen(width, height).origin];
@@ -315,8 +269,6 @@ axCreateWindow(char const *title, uint32_t width, uint32_t height, uint32_t flag
 
   wstate.flags = flags;
 
-  BuildPixelFormatAttributes(flags);
-
 	NSRect           windowRect  = CenterOnScreen(width, height);
 	NSRect           viewRect    = CGRectMake(0, 0, width, height);
 #if AX_METAL
@@ -325,9 +277,16 @@ axCreateWindow(char const *title, uint32_t width, uint32_t height, uint32_t flag
 	[openGLView setLayerContentsRedrawPolicy:NSViewLayerContentsRedrawDuringViewResize];
 	[openGLView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
 #else
-	NSOpenGLPixelFormat *pf      = MakeOpenGLPixelFormat();
-	NSOpenGLView    *openGLView  = [[NSOpenGLView alloc] initWithFrame:viewRect pixelFormat:pf];
-  [pf release];
+  NSOpenGLPixelFormat *pixelFormat = nil;
+  NSOpenGLContext *context = MakeOpenGLContext(flags, &pixelFormat);
+  if (!context) return FALSE;
+
+  NSOpenGLView *openGLView = [[NSOpenGLView alloc] initWithFrame:viewRect pixelFormat:pixelFormat];
+  [pixelFormat release];
+  if (!openGLView) {
+    [context release];
+    return FALSE;
+  }
 #endif
 	NSString        *windowTitle = [[NSString alloc] initWithUTF8String:title];
 	NSWindow        *window      = MakeWindow(windowRect, flags);
@@ -349,7 +308,7 @@ axCreateWindow(char const *title, uint32_t width, uint32_t height, uint32_t flag
 	[window registerForDraggedTypes:[NSArray arrayWithObject:NSPasteboardTypeFileURL]];
 
 #if !AX_METAL
-  ConfigureOpenGLView(openGLView, flags);
+  ConfigureOpenGLView(openGLView, context, flags);
 #endif
 
   if (!(flags & AX_WINDOW_HIDDEN)) {
