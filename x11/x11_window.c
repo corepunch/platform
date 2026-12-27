@@ -16,9 +16,14 @@ axCreateWindow(char const* title, uint32_t width, uint32_t height, uint32_t flag
 {
   extern struct _WND window;
 
-  if (!x_display || !x_window) {
+  if (!x_display || egl_display == EGL_NO_DISPLAY) {
     return FALSE;
   }
+
+  /* EGL can keep the original drawable size until the first swap. Create
+   * the surface at the requested size so even the first frame fits. */
+  if (!x_window && !x11_create_window(&window, width ? width : 640, height ? height : 480))
+    return FALSE;
 
   XStoreName(x_display, x_window, title);
 

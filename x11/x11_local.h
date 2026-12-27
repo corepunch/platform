@@ -43,4 +43,6 @@ extern Display*   x_display;
 extern Window     x_window;
 extern Atom       wm_delete_window;
 
+int x11_create_window(struct _WND* win, int32_t width, int32_t height);
+
 #endif

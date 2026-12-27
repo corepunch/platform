@@ -2,9 +2,6 @@
 #include "../platform.h"
 #include <EGL/eglext.h>
 
-#define WIDTH 640
-#define HEIGHT 480
-
 Display*   x_display    = NULL;
 Window     x_window     = 0;
 EGLDisplay egl_display  = EGL_NO_DISPLAY;
@@ -14,8 +11,8 @@ static EGLConfig egl_config;
 
 struct _WND window;
 
-static void
-create_window(struct _WND* win, int32_t width, int32_t height)
+int
+x11_create_window(struct _WND* win, int32_t width, int32_t height)
 {
   int screen = DefaultScreen(x_display);
   Window root = RootWindow(x_display, screen);
@@ -107,17 +104,19 @@ create_window(struct _WND* win, int32_t width, int32_t height)
   if (win->egl_surface == EGL_NO_SURFACE) {
     fprintf(stderr, "[x11] EGL surface creation failed error=0x%x\n", eglGetError());
     fflush(stderr);
-    return;
+    return 0;
   }
   fprintf(stderr, "[x11] EGL output surface color space=%s\n",
           surface_srgb ? "sRGB" : "platform default fallback");
   fflush(stderr);
-  eglMakeCurrent(egl_display, win->egl_surface, win->egl_surface, win->egl_context);
+  if (!eglMakeCurrent(egl_display, win->egl_surface, win->egl_surface, win->egl_context))
+    return 0;
 
   win->width  = width;
   win->height = height;
 
   printf("X11 window created (%dx%d)\n", width, height);
+  return 1;
 }
 
 static void
@@ -154,10 +153,8 @@ axInit(void)
 
   if (!eglInitialize(egl_display, NULL, NULL)) {
     printf("Failed to initialize EGL\n");
-    return;
+    egl_display = EGL_NO_DISPLAY;
   }
-
-  create_window(&window, WIDTH, HEIGHT);
 }
 
 void
